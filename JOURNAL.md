@@ -1737,4 +1737,23 @@ v2.1-204 — Rotation : icône unique retravaillée (suite de l'essai v2.1-203, 
 - Cause racine : la fenêtre des réglages (pipette, pot, gomme, curseurs) masque les outils du plan et ne se refermait qu'en retouchant son bouton.
 - Correctif : bouton ✕ rouge (44 px) en haut à droite de `#popPlanSettings`, qui appelle `closeAllPopovers()`.
 
+### v2.1-213 — tailles des pastilles, légende Liste / Ligne, saturation en noir et blanc, nom d'export
+- **Fenêtre « Taille de tous les éléments d'un poste »** — cause racine : le poste visé (`curType`) n'était recalculé que s'il avait disparu
+  du plan ; toucher une pastille d'un autre poste continuait de modifier l'ancien (il fallait fermer la fenêtre ou passer par une autre
+  pastille). Correctif : à l'ouverture ET fenêtre ouverte, la fenêtre se cale sur le poste de la pastille sélectionnée
+  (`sizeAllFollowSelection`, appelé par `refreshSelectionUI`) ; − / + maintenus = répétition (`bindStepper`), un seul pas d'historique.
+- **Légende** — cause racine : colonnes automatiques (v2.1-127) dès que la liste aurait dépassé le bas de la page depuis sa position,
+  donc presque toujours (légende en bas à droite par défaut) : postes côte à côte. Correctif : `legendLayout()` ; « Liste » par défaut
+  (un poste par ligne, position inchangée même si elle dépasse, choix de Mic) ou « Ligne » (`legend.layout = 'row'`, postes côte à côte,
+  chacun aussi large que son nom, retour à la ligne à la largeur de la feuille). Boutons Liste / Ligne dans les réglages de la légende,
+  enregistrés dans le document, annulables. Même calcul utilisé au passage portrait ↔ paysage.
+- **Saturation** — cause racine : le filtre HSL de Konva multiplie la couleur par 2^valeur ; avec valeur = curseur/50, la position −100
+  laissait encore 25 % de couleur. Correctif : côté négatif, couleur restante linéaire (−50 = 50 % comme avant, −100 = 0 % = niveaux de
+  gris uniquement) ; côté positif inchangé.
+- **Nom d'export** — demande de Mic : proposer le nom + l'adresse écrits sous le logo client (page 1), lignes jointes par « - »,
+  caractères interdits dans un nom de fichier retirés (`clientAddressDocName`, `sanitizeFileName`). La fenêtre du nom n'est redemandée
+  que si ce texte change ; tant qu'il vaut « Adresse du client », ancien comportement (nom du plan importé).
+- Tests (`tests/smoke.js`) : test des colonnes automatiques remplacé par Liste / Ligne ; ajout fenêtre Taille (suit la sélection, appui
+  maintenu), saturation (R = V = B sur chaque pixel à −100), nom d'export. Tous les tests passent.
+
 ```

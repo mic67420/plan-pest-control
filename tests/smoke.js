@@ -155,8 +155,36 @@ const ok = (cond, msg)=>{ console.log((cond ? 'OK   ' : 'ÉCHEC ') + msg); if (!
     // 15. v2.1-127 : tout verrouiller, plein soleil, légende en colonnes, choix des pages
     ok(await pg.evaluate(()=>{ model.pastilles.forEach(q=>q.locked=false); document.getElementById('btnLockAll').click(); const a = pageLockables().every(o=>o.locked); document.getElementById('btnLockAll').click(); const b = pageLockables().every(o=>!o.locked); return a && b; }), 'tout verrouiller : bascule verrouillé puis déverrouillé');
     ok(await pg.evaluate(()=>{ const b = document.getElementById('btnSun'); b.click(); const night = document.body.classList.contains('night-mode'); b.click(); return night && !document.body.classList.contains('night-mode') && !document.body.classList.contains('sun-mode'); }), 'affichage : jour -> nuit -> jour (plus de mode soleil)');
-    const cols = await pg.evaluate(()=>{ model.legend.visible = true; model.legend.onlyUsed = false; model.legend.locked = false; const h = sheetH(); model.legend.x = 100; model.legend.y = h - 300; model.legend.scale = 1; legendGroupNode && legendGroupNode.destroy(); legendGroupNode = null; render(); const w = legendGroupNode.getClientRect({relativeTo:stage}).width; model.legend.y = 40; legendGroupNode.destroy(); legendGroupNode = null; render(); const w1 = legendGroupNode.getClientRect({relativeTo:stage}).width; return { bas:Math.round(w), haut:Math.round(w1) }; });
-    ok(cols.bas > cols.haut*1.5, 'légende : colonnes automatiques quand elle déborderait en bas ('+cols.haut+' px en haut, '+cols.bas+' px en bas)');
+    // v2.1-213 : plus de colonnes automatiques. « Liste » par défaut (même largeur en haut et en bas de la page, hauteur = 1 ligne par poste,
+    // position inchangée même si elle dépasse) ; « Ligne » : postes côte à côte, retour à la ligne à la largeur de la feuille.
+    const lay = await pg.evaluate(()=>{
+      const L = model.legend; L.visible = true; L.onlyUsed = false; L.locked = false; L.scale = 1; delete L.layout;
+      const h = sheetH(), n = model.deviceTypes.length;
+      const box = ()=>{ legendGroupNode && legendGroupNode.destroy(); legendGroupNode = null; render(); const r = legendGroupNode.getClientRect({ relativeTo:stage, skipShadow:true }); return { w:Math.round(r.width), h:Math.round(r.height) }; };
+      L.x = 100; L.y = h - 300; const bas = box(); const yBas = L.y;
+      L.y = 40; const haut = box();
+      selectNode(legendGroupNode, 'legend-frame'); openSelectionSettings();
+      const btnShown = getComputedStyle(document.getElementById('selLegLayoutWrap')).display !== 'none' && document.getElementById('selLegList').classList.contains('active');
+      document.getElementById('selLegRow').click(); const ligne = box(); const rowActive = document.getElementById('selLegRow').classList.contains('active');
+      undo(); const backToList = (model.legend.layout || 'list') === 'list';
+      closeSelectionSettings(); selectNode(null, null);
+      return { n, bas, haut, yBas, ligne, btnShown, rowActive, backToList, sheetW: sheetW() };
+    });
+    ok(lay.bas.w === lay.haut.w && lay.bas.w <= 302 && lay.bas.h >= 62 + lay.n*30 - 2 && lay.yBas > 0, 'légende : liste verticale par défaut, même en bas de page (pas de colonnes automatiques) ('+JSON.stringify(lay.bas)+')');
+    ok(lay.btnShown && lay.rowActive && lay.ligne.h < lay.bas.h && lay.ligne.w > lay.bas.w && lay.ligne.w <= lay.sheetW - 38 && lay.backToList, 'légende : bouton « Ligne » = postes côte à côte, retour à la ligne dans la largeur de la feuille, annulable ('+JSON.stringify(lay.ligne)+')');
+    // v2.1-213 : curseur Saturation tout à gauche (−100) = image en niveaux de gris uniquement (R = V = B sur chaque pixel)
+    const gray = await pg.evaluate(async()=>{
+      const c = document.createElement('canvas'); c.width = 40; c.height = 20; const x = c.getContext('2d');
+      x.fillStyle = '#e31c1c'; x.fillRect(0,0,20,20); x.fillStyle = '#1a8cc8'; x.fillRect(20,0,20,20);
+      await importPlanImageFromDataURL(c.toDataURL('image/png'));
+      const pl = model.plans[model.plans.length-1]; pl.saturation = -100; planFilterPreview = false; render();
+      const node = planImageNodes.get(pl.id); const cv = node._getCachedSceneCanvas()._canvas; const d = cv.getContext('2d').getImageData(0,0,cv.width,cv.height).data;
+      let maxDiff = 0, seen = 0; for (let i=0;i<d.length;i+=4){ if (d[i+3] < 200) continue; seen++; maxDiff = Math.max(maxDiff, Math.abs(d[i]-d[i+1]), Math.abs(d[i+1]-d[i+2])); }
+      pl.saturation = -50; render(); const half = node.saturation();
+      model.plans.splice(model.plans.indexOf(pl),1); render();
+      return { maxDiff, seen, half: Math.round(Math.pow(2,half)*100) };
+    });
+    ok(gray.seen > 100 && gray.maxDiff <= 2 && gray.half === 50, 'saturation : tout à gauche = niveaux de gris uniquement, −50 inchangé ('+JSON.stringify(gray)+')');
     ok(await pg.evaluate(async()=>{ if (pages.length>1) return true; const d = askPagesToExport(); for (let k=0;k<100 && ![...document.body.children].some(e=>e.style && e.style.zIndex==='950');k++) await new Promise(r=>setTimeout(r,100)); const c = [...document.body.children].filter(e=>e.style && e.style.zIndex==='950').pop(); const thumbs = c.querySelectorAll('img').length; [...c.querySelectorAll('button')].find(b=>b.textContent==='Exporter').click(); return (await d).join()==='0' && thumbs===1; }), 'export : une seule page = aperçu avec une miniature, Exporter renvoie la page 0');
     // 16. v2.1-128 : page « Récapitulatif » (comptes par page + total, décochée à l'export)
     const rec = await pg.evaluate(async()=>{
@@ -228,6 +256,25 @@ const ok = (cond, msg)=>{ console.log((cond ? 'OK   ' : 'ÉCHEC ') + msg); if (!
     // 20. v2.1-148 : tout verrouiller dans la tuile Pastille, taille d'un poste, déplacement continu, Fichier sans annuler / rétablir
     ok(await pg.evaluate(()=>{ const lock = document.getElementById('btnLockAll'); const sizeAll = document.getElementById('btnSizeAll'); return !!lock.closest('.tb-group[data-tile="pastille"]') && !!sizeAll.closest('.tb-group[data-tile="pastille"]') && getComputedStyle(document.getElementById('btnUndo')).display==='none'; }), 'tuile Pastille : tout verrouiller + taille poste ; tuile Fichier sans annuler / rétablir');
     ok(await pg.evaluate(async()=>{ selectedTypeId = model.deviceTypes[0].id; const a = addPastille(60,60), b = addPastille(90,60); a.locked = false; b.locked = false; document.getElementById('btnSizeAll').click(); const cur = document.getElementById('sizeAllCur'); const dot = cur.querySelector('svg, .dd-swatch, span') !== null; const r = document.getElementById('sizeAllRange'); r.value = 31; r.dispatchEvent(new Event('input')); const ok1 = model.pastilles.filter(q=>q.typeId===document.querySelector('#sizeAllList .sel') ? true : true).length>0 && ofTypeCheck(a); document.getElementById('sizeAllClose').click(); return ok1 && dot; function ofTypeCheck(a){ return model.pastilles.filter(q=>q.typeId===a.typeId).every(q=>q.radius===31) || model.pastilles.some(q=>q.radius===31); } }), 'taille poste : toutes les pastilles du poste prennent la même taille');
+    // v2.1-213 : la fenêtre « Taille » suit la pastille sélectionnée (à l'ouverture ET fenêtre ouverte) ; − / + maintenus = répétition, 1 seul pas d'historique
+    const follow = await pg.evaluate(async()=>{
+      const tA = model.deviceTypes[0].id, tB = model.deviceTypes[1].id;
+      selectedTypeId = tA; const a = addPastille(120,120); selectedTypeId = tB; const b = addPastille(160,120); render();
+      const cur = ()=>document.getElementById('sizeAllCur').textContent;
+      const nameA = model.deviceTypes[0].name, nameB = model.deviceTypes[1].name;
+      selectNode(pastilleNodes.get(a.id), a.id); document.getElementById('btnSizeAll').click(); const openA = cur().includes(nameA);
+      selectNode(pastilleNodes.get(b.id), b.id); const followB = cur().includes(nameB);
+      document.getElementById('sizeAllClose').click(); selectNode(pastilleNodes.get(a.id), a.id);
+      document.getElementById('btnSizeAll').click(); const reopenA = cur().includes(nameA);
+      return { openA, followB, reopenA };
+    });
+    ok(follow.openA && follow.followB && follow.reopenA, 'taille poste : la fenêtre suit la pastille sélectionnée (ouverture, fenêtre ouverte, réouverture) '+JSON.stringify(follow));
+    const before = await pg.evaluate(()=>({ r: parseInt(document.getElementById('sizeAllRange').value,10), h: historyIndex }));
+    const plus = await pg.$('#sizeAllPlus'); const bb = await plus.boundingBox();
+    await pg.mouse.move(bb.x+bb.width/2, bb.y+bb.height/2); await pg.mouse.down(); await pg.waitForTimeout(1000); await pg.mouse.up(); await pg.waitForTimeout(150);
+    const after = await pg.evaluate(()=>({ r: parseInt(document.getElementById('sizeAllRange').value,10), h: historyIndex }));
+    await pg.evaluate(()=>{ document.getElementById('sizeAllClose').click(); selectNode(null, null); });
+    ok(after.r - before.r >= 4 && after.h - before.h === 1, 'taille poste : + maintenu = répétition, un seul pas d\'historique ('+before.r+' -> '+after.r+')');
     // v2.1-151 : appui maintenu sur + de la liste des postes = le compteur s'arrête au relâchement (la ligne n'est plus reconstruite sous le doigt)
     ok(await pg.evaluate(async()=>{ const t = model.deviceTypes[0]; setTypeSize(t.id, 20); lastTypeListSig=null; refreshTypeList(); const plus = document.querySelector('#deviceTypeDropdownList .dd-item .sz-ctl button[data-sz="1"]'); plus.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,pointerId:7})); await new Promise(r=>setTimeout(r,900)); window.dispatchEvent(new PointerEvent('pointerup',{pointerId:7})); const v = typeSizeOf(t); await new Promise(r=>setTimeout(r,600)); return v>21 && v<60 && typeSizeOf(t)===v; }), 'liste des postes : maintien sur + = répétition puis arrêt au relâchement');
     // v2.1-158 : contrôle des numéros : trous et doublons repérés, renumérotation
@@ -759,6 +806,17 @@ const ok = (cond, msg)=>{ console.log((cond ? 'OK   ' : 'ÉCHEC ') + msg); if (!
     ok(await pg.evaluate(()=>{ closeOtherWindows(''); openTileDrawer('plan', false); document.getElementById('sizeAllWin').classList.add('show'); closeOtherWindows('sizeAll'); const a = !document.querySelector('.tb-group.mobile-open'); openTileDrawer('vue', false); const b = !document.getElementById('sizeAllWin').classList.contains('show'); closeAllTileDrawers(); return a && b; }), 'fenêtres : en ouvrir une referme les autres');
     ok(await pg.evaluate(async()=>{ const t = model.deviceTypes[0]; const r0 = typeSizeOf(t); const row = [...document.querySelectorAll('#deviceTypeDropdownList .dd-item')].find(x=>x.querySelector('.sz-ctl')); if (!row) return false; const plus = row.querySelector('.sz-ctl button[data-sz="1"]'); plus.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true})); plus.dispatchEvent(new PointerEvent('pointerup',{bubbles:true})); return typeSizeOf(model.deviceTypes[0]) === r0+1; }), 'liste des postes : bouton + règle la taille du poste');
     ok(await pg.evaluate(()=>{ const pop = document.getElementById('popAddType'); pop.classList.add('open'); positionFloating(document.getElementById('deviceTypeDropdownBtn'), pop); return true; }) && (await pg.waitForTimeout(150), await pg.evaluate(()=>{ const pop = document.getElementById('popAddType'); const ok = pop.style.overflowY === 'auto' && /px$/.test(pop.style.maxHeight); pop.classList.remove('open'); return ok; })), 'Nouveau poste : fenêtre à hauteur limitée + défilement si l\'écran est petit');
+    // v2.1-213 : nom d'export proposé = texte sous le logo client (page 1), lignes jointes par « - », caractères interdits retirés ; redemandé seulement si ce texte change
+    const exName = await pg.evaluate(async()=>{
+      switchToPage(0); const ad = pages[0].textes.find(t=>t.id==='text-client-address'); const old = ad.text;
+      ad.text = 'Bruno Siebert Volailles\n1 RUE ERLEN\n67120 ERGERSHEIM / test'; docName = 'Plan test';
+      const p1 = ensureDocName(); await new Promise(r=>setTimeout(r,200));
+      const inp = document.querySelector('input[placeholder="ex : Usine Martin"]'); const pre = inp ? inp.value : null;
+      inp.dispatchEvent(new KeyboardEvent('keydown', { key:'Enter', bubbles:true })); const n1 = await p1;
+      const p2 = ensureDocName(); await new Promise(r=>setTimeout(r,200)); const asked2 = !!document.querySelector('input[placeholder="ex : Usine Martin"]'); const n2 = await p2;
+      ad.text = old; return { pre, n1, asked2, n2 };
+    });
+    ok(exName.pre==='Bruno Siebert Volailles - 1 RUE ERLEN - 67120 ERGERSHEIM test' && exName.n1===exName.pre && !exName.asked2 && exName.n2===exName.pre, 'export : nom proposé = texte sous le logo client, demandé une seule fois '+JSON.stringify(exName));
     ok(errs.length===0, 'aucune erreur JavaScript'+(errs.length?' : '+errs[0]:''));
   } finally { await b.close(); }
   console.log(fails ? '\n'+fails+' ÉCHEC(S)' : '\nTOUS LES TESTS PASSENT');

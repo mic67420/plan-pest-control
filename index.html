@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<title>PLAN PEST CONTROL v2.1-212 — Éditeur de plans de lutte antiparasitaire</title>
+<title>PLAN PEST CONTROL v2.1-213 — Éditeur de plans de lutte antiparasitaire</title>
 <!-- Application installable sur l'écran d'accueil du téléphone (v2.1-66) -->
 <link rel="manifest" href="./manifest.json">
 <meta name="theme-color" content="#0E6FA8">
@@ -679,7 +679,7 @@
 <div id="topbar">
 
   <div class="topbar-row1">
-  <div class="brand">PLAN <span>PEST CONTROL</span><span class="ver">v2.1-212</span><span id="saveBadge" class="mono" title="Sauvegarde automatique sur cet appareil"></span></div>
+  <div class="brand">PLAN <span>PEST CONTROL</span><span class="ver">v2.1-213</span><span id="saveBadge" class="mono" title="Sauvegarde automatique sur cet appareil"></span></div>
   <div class="sep"></div>
   </div>
 
@@ -876,6 +876,10 @@
     <input type="color" id="selBgColor" title="Couleur de fond">
     <button id="selBgNone" title="Fond transparent (aucun fond)">∅</button>
   </span>
+  <span id="selLegLayoutWrap" style="display:none;align-items:center;gap:4px;">
+    <button id="selLegList" title="Légende en liste verticale (un poste par ligne)">Liste</button>
+    <button id="selLegRow" title="Légende en ligne (postes côte à côte)">Ligne</button>
+  </span>
   <button id="selLock" title="Verrouiller/déverrouiller cet élément">🔓</button>
   <button id="selDelete">Supprimer</button>
 </div>
@@ -951,7 +955,7 @@
 
 <script>
 /* =========================================================================
-   PLAN PEST CONTROL v2.1-212 — Éditeur de plans de lutte antiparasitaire
+   PLAN PEST CONTROL v2.1-213 — Éditeur de plans de lutte antiparasitaire
    Architecture : modèle de données central (source de vérité) + rendu Konva.
    Chaque mutation du modèle -> pushHistory() -> render().
    Numéro de version v{majeur}.{mineur}-{build} à maintenir ensemble à 3 endroits : le <title>, le chip
@@ -2186,7 +2190,11 @@ function renderPlan(){
       node.filters(filters);
       node.brightness((p.brightness||0)/100);
       node.contrast(p.contrast||0);
-      node.saturation((p.saturation||0)/50);
+      // v2.1-213 : curseur Saturation. Le filtre HSL de Konva multiplie la couleur par 2^valeur ; avec valeur = curseur/50, la
+      // position tout à gauche (−100) laissait encore 25 % de la couleur. Côté négatif, la couleur restante suit désormais le
+      // curseur LINÉAIREMENT (−50 = 50 %, comme avant ; −100 = 0 % = noir et blanc / niveaux de gris uniquement). Côté positif inchangé.
+      const sat = p.saturation||0;
+      node.saturation(sat >= 0 ? sat/50 : Math.log2(Math.max(Math.pow(2,-50), 1 + sat/100)));
       node.hue(p.hue||0);
       node.clearCache();
       if (filters.length>0) node.cache(planFilterPreview ? { pixelRatio:1 } : undefined);
@@ -2906,18 +2914,13 @@ function renderContent(){
     if (!lg.scale || !isFinite(lg.scale) || lg.scale < 0.3 || lg.scale > 8) lg.scale = 1;
     const sheetWChk = model.orientation==='portrait' ? SHEET_W : SHEET_H;
     const sheetHChk = model.orientation==='portrait' ? SHEET_H : SHEET_W;
-    // v2.1-127 : colonnes automatiques — si la légende, sur UNE colonne, dépasserait le bas de la page depuis sa position
-    // actuelle, les postes passent sur 2 ou 3 colonnes (jamais plus). Si la largeur sort alors à droite de la feuille,
-    // elle est ramenée juste assez à gauche (même principe que le recentrage « hors feuille » ci-dessous).
-    const LG_COL_W = 300, LG_ROW_H = 30, LG_PAD = 14, LG_TITLE_H = 34;
-    let legendCols = 1;
-    if (isFinite(lg.y)){
-      const availH = (sheetHChk - lg.y)/lg.scale - 10;
-      while (legendCols < 3 && (LG_TITLE_H + LG_PAD*2 + Math.ceil(types.length/legendCols)*LG_ROW_H) > availH && types.length > legendCols) legendCols++;
-    }
-    const legendRows = Math.max(1, Math.ceil(types.length/legendCols));
-    const legendWChk = LG_COL_W*legendCols*lg.scale, legendHChk = (LG_TITLE_H+LG_PAD*2+Math.max(types.length ? legendRows : 0,0)*LG_ROW_H)*lg.scale;
-    if (legendCols > 1 && isFinite(lg.x) && lg.x + legendWChk > sheetWChk) lg.x = Math.max(0, sheetWChk - legendWChk - 10);
+    // v2.1-213 : disposition choisie par l'utilisateur (lg.layout) au lieu des colonnes AUTOMATIQUES de la v2.1-127. Celles-ci
+    // passaient la légende sur 2-3 colonnes dès qu'elle aurait dépassé le bas de la page depuis sa position — donc presque
+    // toujours, la légende étant en bas à droite par défaut : les postes s'affichaient côte à côte. Désormais : « Liste »
+    // (défaut, un poste par ligne, on ne la déplace pas même si elle dépasse) ou « Ligne » (postes côte à côte, retour à la
+    // ligne quand la largeur de la feuille est atteinte). Voir legendLayout().
+    const LGL = legendLayout(types, lg, sheetWChk);
+    const legendWChk = LGL.w*lg.scale, legendHChk = LGL.h*lg.scale;
     // Recentre aussi si la légende est passée ENTIÈREMENT hors de la feuille — pas
     // seulement pour des valeurs aberrantes (NaN, des milliers de pixels) : un simple
     // déplacement accidentel (ou hérité d'un changement d'orientation, une page dupliquée
@@ -2929,7 +2932,7 @@ function renderContent(){
     if (offPage){ lg.x = sheetWChk-legendWChk-40; lg.y = sheetHChk-legendHChk-40; }
     // Les couleurs de police et de fond font partie de la signature : les modifier doit
     // reconstruire la légende (sinon le changement ne s'afficherait pas).
-    const legendSig = JSON.stringify(types.map(t=>[t.id,t.color,t.shape,t.code,t.name,t.noNumber,t.defaultRadius,t.textColor||'',typeImgKey(t)])) + '|' + (lg.textColor||'') + '|' + (lg.bgColor||'') + '|c' + legendCols;
+    const legendSig = JSON.stringify(types.map(t=>[t.id,t.color,t.shape,t.code,t.name,t.noNumber,t.defaultRadius,t.textColor||'',typeImgKey(t)])) + '|' + (lg.textColor||'') + '|' + (lg.bgColor||'') + '|' + LGL.sig;
     const legendFg = lg.textColor || null;
     const legendBg = (!lg.bgColor) ? '#ffffff' : (lg.bgColor==='transparent' ? 'rgba(0,0,0,0)' : lg.bgColor);
     const legendNoBg = lg.bgColor==='transparent';
@@ -2940,8 +2943,8 @@ function renderContent(){
         draggable:true, id:'legend-frame', name:'legend'
       });
       group._sig = legendSig;
-      const DESIGN_W = LG_COL_W*legendCols, ROW_H = LG_ROW_H, PAD = LG_PAD, TITLE_H = LG_TITLE_H;
-      const height = TITLE_H + PAD*2 + (types.length ? legendRows : 0)*ROW_H;
+      const DESIGN_W = LGL.w, ROW_H = LGL.ROW_H, PAD = LGL.PAD, TITLE_H = LGL.TITLE_H;
+      const height = LGL.h;
       group.add(new Konva.Rect({
         x:0,y:0,width:DESIGN_W,height, fill:legendBg, stroke:legendNoBg ? 'rgba(0,0,0,0)' : '#d8dce3', strokeWidth:1, cornerRadius:8,
         shadowColor:'rgba(20,26,40,0.28)', shadowBlur:14, shadowOffset:{x:0,y:4}, shadowOpacity:legendNoBg ? 0 : 0.5
@@ -2951,8 +2954,8 @@ function renderContent(){
         fontFamily:APP_FONT, fill:legendFg || '#1c2230'
       }));
       types.forEach((t,i)=>{
-        const col = Math.floor(i/legendRows), colX = col*LG_COL_W;
-        const rowY = TITLE_H + PAD + (i%legendRows)*ROW_H + ROW_H/2;
+        const it = LGL.items[i], colX = it.x - PAD;
+        const rowY = TITLE_H + PAD + it.row*ROW_H + ROW_H/2;
         // Les postes "sans numéro" (ex. souris/rat) n'affichent aucune étiquette sur la
         // pastille du plan : la légende reste cohérente avec ça, sans code dessus non plus.
         // Taille UNIFORME (10) pour toutes les pastilles de la légende, quelle que soit
@@ -2964,8 +2967,8 @@ function renderContent(){
         mini.position({x:colX+PAD+12, y:rowY});
         group.add(mini);
         group.add(new Konva.Text({
-          x:colX+PAD+34, y:rowY-9, width:LG_COL_W-PAD*2-34, text:t.name, fontSize:13,
-          fontFamily:APP_FONT, fill:legendFg || '#2a3142'
+          x:colX+PAD+34, y:rowY-9, width:it.textW, text:t.name, fontSize:13,
+          fontFamily:APP_FONT, fill:legendFg || '#2a3142', ...(LGL.row ? { wrap:'none', ellipsis:true } : {})
         }));
       });
       if (types.length===0){
@@ -3794,7 +3797,7 @@ function openSelectionSettings(){
   const pop = document.getElementById('popSelSettings'), body = document.getElementById('selSettingsBody');
   closeOtherWindows('settings');
   document.getElementById('selSettingsTitle').textContent = isLeg ? 'Légende' : 'Pastille';
-  const ids = isLeg ? ['selColorWrap','selBgWrap'] : ['selSizeWrap','selColorWrap']; // v2.1-142 : le nom a quitté cette fenêtre (icône crayon bleue)
+  const ids = isLeg ? ['selColorWrap','selBgWrap','selLegLayoutWrap'] : ['selSizeWrap','selColorWrap']; // v2.1-142 : le nom a quitté cette fenêtre (icône crayon bleue)
   textOptionsInTray = false; // les contrôles quittent le tiroir Texte s'ils y étaient
   document.getElementById('textOptions').classList.remove('has-text');
   ids.forEach(id=>body.appendChild(document.getElementById(id)));
@@ -3850,6 +3853,38 @@ document.getElementById('popSelSettings').addEventListener('click', (e)=>e.stopP
 // v2.1-144 : le tiroir Pastille sert aussi de fenêtre de réglages : curseur de taille et poste suivent la pastille sélectionnée,
 // et les flèches de déplacement ne sont actives que pour une pastille déverrouillée.
 let nudgeOpen = false; // v2.1-146 : la fenêtre de flèches est ouverte (par l'icône du tiroir Pastille)
+// v2.1-213 : disposition de la légende. « Liste » (défaut) : un poste par ligne, largeur fixe 300. « Ligne » (lg.layout ==='row') :
+// postes côte à côte, chacun aussi large que son nom ; retour à la ligne quand la largeur de la FEUILLE (marges de 20 de chaque côté,
+// à l'échelle de la légende) serait dépassée. Utilisée par le rendu ET par le changement d'orientation (mêmes dimensions).
+let __legendMeasureCtx = null;
+function legendTextWidth(txt){
+  if (!__legendMeasureCtx) __legendMeasureCtx = document.createElement('canvas').getContext('2d');
+  __legendMeasureCtx.font = '13px ' + APP_FONT;
+  return Math.ceil(__legendMeasureCtx.measureText(txt || '').width) + 4;
+}
+function legendLayout(types, lg, sheetW){
+  const PAD = 14, ROW_H = 30, TITLE_H = 34, LIST_W = 300, ICON_W = 34, GAP = 20, TEXT_MAX = 260;
+  const items = []; let w, rows, sig;
+  const row = lg.layout === 'row';
+  if (row){
+    const maxInner = Math.max(200, (sheetW - 40) / (lg.scale || 1) - PAD*2);
+    let cx = 0, r = 0, maxW = 0;
+    types.forEach(t=>{
+      const tw = Math.min(TEXT_MAX, legendTextWidth(t.name)), iw = ICON_W + tw;
+      if (cx > 0 && cx + iw > maxInner){ r++; cx = 0; }
+      items.push({ x: PAD + cx, row: r, textW: tw });
+      cx += iw + GAP; maxW = Math.max(maxW, cx - GAP);
+    });
+    rows = types.length ? r + 1 : 0;
+    w = Math.max(220, Math.ceil(maxW) + PAD*2);
+    sig = 'row' + Math.round(maxInner);
+  } else {
+    types.forEach((t,i)=>items.push({ x: PAD, row: i, textW: LIST_W - PAD*2 - 34 }));
+    rows = types.length; w = LIST_W; sig = 'list';
+  }
+  return { w, h: TITLE_H + PAD*2 + rows*ROW_H, items, row, sig, PAD, ROW_H, TITLE_H };
+}
+let sizeAllFollowSelection = ()=>{}; // v2.1-213 : défini par la fenêtre « Taille de tous les éléments d'un poste »
 function syncPastilleDrawer(){
   const p = model.pastilles.find(q=>q.id===selectedId);
   document.getElementById('selNudge').classList.toggle('show', nudgeOpen && !!p && !p.locked); // fenêtre flottante, seulement si demandée, pour une pastille déverrouillée
@@ -3858,6 +3893,7 @@ function syncPastilleDrawer(){
 }
 function refreshSelectionUI(){
   syncPastilleDrawer();
+  sizeAllFollowSelection();
   updateShapeHandles(); syncDrawWinFromSelection(); // v2.1-168
   if (selSettingsFor && selSettingsFor !== selectedId) closeSelectionSettings(); // autre sélection : la fenêtre se ferme
   if (!selectedId){ placeTextOptions(false); lastTextDrawerId = null; document.getElementById('toolLockPlan').classList.remove('active'); updateLockIndicator(); return; }
@@ -3920,6 +3956,14 @@ function refreshSelectionUI(){
   } else {
     colorWrap.style.display = 'none';
     bgWrap.style.display = 'none';
+  }
+  // v2.1-213 : boutons Liste / Ligne, seulement pour la légende ; le choix actif est en bleu.
+  const legLay = document.getElementById('selLegLayoutWrap');
+  legLay.style.display = isLegend ? 'inline-flex' : 'none';
+  if (isLegend){
+    const isRow = model.legend.layout === 'row';
+    document.getElementById('selLegList').classList.toggle('active', !isRow);
+    document.getElementById('selLegRow').classList.toggle('active', isRow);
   }
   document.getElementById('selDelete').textContent = 'Supprimer';
   // Le verrou (bandeau du haut) reflète l'état du plan actuellement sélectionné, s'il y en a un.
@@ -4007,6 +4051,14 @@ document.getElementById('selBgColor').addEventListener('input', (e)=>{
   render();
 });
 document.getElementById('selBgColor').addEventListener('change', ()=>pushHistory());
+// v2.1-213 : disposition de la légende (enregistrée dans le document : model.legend.layout).
+['selLegList','selLegRow'].forEach(id=>document.getElementById(id).addEventListener('click', ()=>{
+  if (selectedId !== 'legend-frame') return;
+  const v = id === 'selLegRow' ? 'row' : 'list';
+  if ((model.legend.layout || 'list') === v) return;
+  model.legend.layout = v;
+  pushHistory(); render(); refreshSelectionUI();
+}));
 document.getElementById('selBgNone').addEventListener('click', ()=>{
   const t2 = model.textes.find(t=>t.id===selectedId);
   if (t2) t2.background = null;
@@ -7095,8 +7147,9 @@ function adjustCornerElementsForOrientationSwitch(oldW, oldH, newW, newH){
     let types = model.deviceTypes;
     if (model.legend.onlyUsed) types = types.filter(t=>usedIds.has(t.id));
     const scale = model.legend.scale || 1;
-    const legendW = 300 * scale;
-    const legendH = (34 + 14*2 + Math.max(types.length,0)*30) * scale;
+    const LGL = legendLayout(types, model.legend, oldW); // v2.1-213 : même calcul que le rendu (liste ou ligne)
+    const legendW = LGL.w * scale;
+    const legendH = LGL.h * scale;
     const marginRight = oldW - (model.legend.x + legendW);
     const marginBottom = oldH - (model.legend.y + legendH);
     model.legend.x = newW - legendW - marginRight;
@@ -7297,11 +7350,25 @@ document.getElementById('selNudgeClose').addEventListener('click', ()=>{ nudgeOp
     pages.forEach(pg=>{ const t = pg.deviceTypes.find(x=>x.id===curType); if (t) t.defaultRadius = r; });
     scheduleRender();
   };
-  const step = (d)=>{ rng.value = Math.max(6, Math.min(60, parseInt(rng.value,10)+d)); apply(); pushHistory(); };
+  // v2.1-213 : − / + MAINTENUS = répétition (comme les autres réglages, via bindStepper) ; un seul pushHistory à la fin
+  // du geste, pour qu'un « Annuler » reprenne toute la série. Avant : un clic = un cran, sans répétition.
+  const write = (v)=>{
+    const nv = Math.max(parseInt(rng.min,10), Math.min(parseInt(rng.max,10), Math.round(v)));
+    if (nv === parseInt(rng.value,10)) return false;
+    rng.value = nv; apply(); return true;
+  };
   rng.addEventListener('input', apply);
   rng.addEventListener('change', ()=>pushHistory());
-  document.getElementById('sizeAllMinus').addEventListener('click', ()=>step(-1));
-  document.getElementById('sizeAllPlus').addEventListener('click', ()=>step(1));
+  bindStepper(document.getElementById('sizeAllMinus'), -1, ()=>parseInt(rng.value,10), write, ()=>pushHistory());
+  bindStepper(document.getElementById('sizeAllPlus'), +1, ()=>parseInt(rng.value,10), write, ()=>pushHistory());
+  // v2.1-213 : la fenêtre suit la pastille SÉLECTIONNÉE. Avant, elle gardait le dernier poste choisi (curType n'était
+  // recalculé que si ce poste avait disparu du plan) : toucher une pastille d'un autre poste continuait de modifier
+  // l'ancien, d'où l'obligation de fermer la fenêtre ou de passer par une autre pastille. Appelé par refreshSelectionUI.
+  sizeAllFollowSelection = ()=>{
+    if (!win.classList.contains('show')) return;
+    const pa = model.pastilles.find(q=>q.id===selectedId);
+    if (pa && pa.typeId !== curType){ curType = pa.typeId; listEl.classList.remove('open'); fill(); }
+  };
   curBtn.addEventListener('click', ()=>listEl.classList.toggle('open'));
   allPages.addEventListener('change', fill);
   const backRot = ()=>{ if (typeof rotatablePlan === 'function') refreshRotFine(rotatablePlan()); }; // le pavé de rotation réapparaît quand « Tailles » se ferme
@@ -7309,6 +7376,8 @@ document.getElementById('selNudgeClose').addEventListener('click', ()=>{ nudgeOp
   document.getElementById('btnSizeAll').addEventListener('click', ()=>{
     if (win.classList.contains('show')){ win.classList.remove('show'); backRot(); return; }
     if (!model.pastilles.length){ showTimedBubble('Aucune pastille sur ce plan'); return; }
+    const pa = model.pastilles.find(q=>q.id===selectedId);
+    if (pa) curType = pa.typeId; // v2.1-213 : ouverture calée sur le poste de la pastille sélectionnée
     closeOtherWindows('sizeAll'); listEl.classList.remove('open'); fill(); win.classList.add('show');
     if (rotFineEl) rotFineEl.style.display = 'none'; // v2.1-157 : même place que le pavé de rotation
   });
@@ -7406,7 +7475,24 @@ function askYesNo(msg){
     document.body.appendChild(card);
   });
 }
+// v2.1-213 : nom proposé à l'export = texte sous le logo client de la PAGE 1 (nom + adresse), lignes mises bout à bout avec « - »,
+// caractères interdits dans un nom de fichier retirés. Ignoré tant qu'il vaut encore « Adresse du client » (ancien comportement : nom
+// du plan importé). La fenêtre du nom ne réapparaît que si ce texte a CHANGÉ depuis la dernière proposition (pas à chaque export).
+let lastAddrNameAsked = null;
+function sanitizeFileName(n){ return String(n||'').replace(/[\/\\:*?"<>|]/g,' ').replace(/\s+/g,' ').trim().slice(0,80); }
+function clientAddressDocName(){
+  const pg = pages[0], ad = pg && (pg.textes||[]).find(t=>t.id==='text-client-address');
+  const txt = ad ? String(ad.text||'').trim() : '';
+  if (!txt || /^Adresse du client$/i.test(txt)) return '';
+  return sanitizeFileName(txt.split(/\n+/).map(x=>x.trim()).filter(Boolean).join(' - '));
+}
 async function ensureDocName(){
+  const fromAddr = clientAddressDocName();
+  if (fromAddr && fromAddr !== lastAddrNameAsked && docName !== fromAddr){
+    const n = await askDocName(fromAddr);
+    if (n){ docName = n; lastAddrNameAsked = fromAddr; scheduleAutoSave(); }
+    return n;
+  }
   if (docName) return docName;
   const firstPlan = pages[0] && pages[0].plans && pages[0].plans.find(pl=>pl.name); // nom du plan de la page 1
   const n = await askDocName(firstPlan ? firstPlan.name : '');
